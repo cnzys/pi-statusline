@@ -38,8 +38,8 @@ pi -e ./path/to/pi-statusline
 ## 附带主题
 
 包内提供可选主题 `pi-statusline-light`。该主题基于 Pi 1.10.0 的内置浅色主题，
-将用户消息的背景设为 `#f8f6ed`，普通文字和行内代码设为 `#705aae`。
-标题、链接等其他 Markdown 元素仍使用对应的 `md*` 颜色。
+将用户消息的普通文字颜色设为 `#d88e7e`，不为用户消息设置额外背景。
+标题、行内代码和链接等 Markdown 元素仍使用对应的 `md*` 颜色。
 
 安装包后，主题不会自动启用。执行 `/reload`，然后在 `/settings` 的
 **Theme** 中选择 `pi-statusline-light`。
@@ -51,8 +51,8 @@ pi --use-theme pi-statusline-light
 ```
 
 未设置 `theme` 时，Pi 默认使用随终端外观动态调整的 `system` 主题。
-启用这个静态浅色主题后，用户消息和其他界面都使用主题中的静态颜色，
-不再跟随 `system` 动态调整。
+启用这个静态浅色主题后，其他界面颜色将以内置 `light` 主题为准，
+不再跟随 `system` 动态调整；用户消息背景仍使用终端默认颜色。
 
 ## 开发
 
