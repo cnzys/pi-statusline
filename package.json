@@ -9,9 +9,6 @@
   "pi": {
     "extensions": [
       "./extensions/index.ts"
-    ],
-    "themes": [
-      "./themes/*.json"
     ]
   },
   "peerDependencies": {
