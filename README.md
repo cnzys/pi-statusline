@@ -3,15 +3,15 @@
 替换 [Pi](https://github.com/badlogic/pi-mono) 内置 footer 的轻量状态栏扩展。
 
 ```
-k3.1-pro · high · main · [+3 -2]              42 tok/s · cache 85% · context 11% (109k/1M)
+~/project/app · k3.1-pro (high) · main · [+3 -2]      42 tok/s · cache 85% · context 11% (109k/1M)
 ```
 
 ## 显示内容
 
 左侧：
 
-- **模型 id**：当前激活模型的 id，切换模型时自动更新。
-- **思考强度**：当前 thinking level（off / minimal / low / medium / high / xhigh / max）。
+- **项目路径**：当前工作目录，home 目录缩写为 `~`。
+- **模型 id 和思考强度**：当前激活模型的 id，括号内是 thinking level（off / minimal / low / medium / high / xhigh / max），切换时自动更新。
 - **git 分支名**：当前分支，切换分支时自动更新；不在 git 仓库时隐藏。
 - **`[+3 -2]`**：工作区相对 `HEAD` 的增删行数（包含已暂存和未暂存的改动，来自 `git diff --numstat HEAD`）。仓库还没有任何提交时回退到未暂存的 diff；未跟踪的文件不计入。
 

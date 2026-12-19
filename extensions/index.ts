@@ -3,9 +3,9 @@
  *
  * 替换 Pi 内置 footer 的轻量状态栏：
  *
- *   k3.1-pro · high · main · [+3 -2]          42 tok/s · cache 85% · context 11% (109k/1M)
+ *   ~/project/app · k3.1-pro (high) · main · [+3 -2]    42 tok/s · cache 85% · context 11% (109k/1M)
  *
- * 左侧：模型 id、思考强度、git 分支、工作区增删行数。
+ * 左侧：当前项目路径、模型 id（思考强度）、git 分支、工作区增删行数。
  * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
  * 其他扩展通过 ctx.ui.setStatus() 设置的状态文本显示在第二行。
  */
@@ -262,9 +262,23 @@ export default function (pi: ExtensionAPI): void {
 
 			// ---- 左侧：模型 · 思考强度 · 分支 · [+a -d]
 			const leftParts: string[] = [];
+			// 项目路径：home 目录缩写为 ~。Windows 下 cwd 与 HOME/USERPROFILE 的
+			// 路径分隔符可能不一致（正斜杠 vs 反斜杠），比较前先统一归一化。
+			const cwd = ctx?.cwd ?? process.cwd();
+			const home = process.env.HOME || process.env.USERPROFILE;
+			let projectPath = cwd;
+			if (home) {
+				const normalizedCwd = cwd.replace(/\\/g, "/");
+				const normalizedHome = home.replace(/\\/g, "/").replace(/\/+$/, "");
+				if (normalizedCwd === normalizedHome) projectPath = "~";
+				else if (normalizedCwd.startsWith(`${normalizedHome}/`)) {
+					projectPath = `~${cwd.slice(normalizedHome.length)}`;
+				}
+			}
+			leftParts.push(dim(projectPath));
 			const modelId = ctx?.model?.id || "no-model";
-			leftParts.push(theme.fg("accent", modelId));
-			leftParts.push(dim(ctx?.thinkingLevel || "off"));
+			const thinkingLevel = ctx?.thinkingLevel || "off";
+			leftParts.push(theme.fg("accent", modelId) + dim(` (${thinkingLevel})`));
 			const branch = footerData.getGitBranch();
 			if (branch) leftParts.push(dim(branch));
 			if (gitStatsAvailable && gitStats) {
