@@ -1,0 +1,327 @@
+/**
+ * pi-statusline
+ *
+ * 替换 Pi 内置 footer 的轻量状态栏：
+ *
+ *   k3.1-pro · high · main · [+3 -2]          42 tok/s · cache 85% · context 11% (109k/1M)
+ *
+ * 左侧：模型 id、思考强度、git 分支、工作区增删行数。
+ * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
+ * 其他扩展通过 ctx.ui.setStatus() 设置的状态文本显示在第二行。
+ */
+
+import { execFile } from "node:child_process";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+
+interface ThemeLike {
+	fg(color: string, text: string): string;
+}
+
+interface FooterData {
+	getGitBranch(): string | null;
+	getExtensionStatuses(): ReadonlyMap<string, string>;
+	onBranchChange(callback: () => void): () => void;
+}
+
+interface UsageLike {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+interface GitStats {
+	added: number;
+	deleted: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+/** 109000 -> "109k"，1000000 -> "1M"。 */
+function formatTokens(n: number): string {
+	if (n < 1000) return `${n}`;
+	if (n < 1_000_000) {
+		const v = n / 1000;
+		return `${v >= 100 ? Math.round(v) : Number(v.toFixed(1))}k`;
+	}
+	const v = n / 1_000_000;
+	return `${v >= 100 ? Math.round(v) : Number(v.toFixed(1))}M`;
+}
+
+export default function (pi: ExtensionAPI): void {
+	let ctx: ExtensionContext | null = null;
+	let requestRender: (() => void) | null = null;
+
+	// ---- tok/s：本轮所有 assistant 消息的 output tokens 之和除以本轮墙钟时间。
+	// 流式期间显示进行中的平均值，turn_end 冻结，直到下一轮开始。
+	let turnStartMs = 0;
+	let turnOutputTokens = 0;
+	let lastMessageEndMs = 0;
+	let liveTps: number | null = null;
+
+	// ---- git diff 统计：render 是同步的，异步刷新缓存后主动 requestRender。
+	let gitStats: GitStats | null = null;
+	let gitStatsAvailable = false; // 是否处于 git 仓库且能取到 diff
+	let lastGitRefreshMs = 0;
+	let gitRefreshing = false;
+	let gitTimer: ReturnType<typeof setInterval> | null = null;
+	const GIT_REFRESH_INTERVAL_MS = 3000;
+
+	function clampTps(value: number): number {
+		// 流式抖动可能算出离谱的瞬时值，限制上限。
+		return Math.min(value, 9999);
+	}
+
+	function refreshGitStats(force = false): void {
+		const cwd = ctx?.cwd ?? process.cwd();
+		const now = Date.now();
+		if (gitRefreshing) return;
+		if (!force && now - lastGitRefreshMs < GIT_REFRESH_INTERVAL_MS) return;
+		gitRefreshing = true;
+		lastGitRefreshMs = now;
+
+		// `git diff HEAD` 同时覆盖已暂存和未暂存的改动；
+		// 仓库还没有任何提交时回退到未暂存的 diff。
+		const run = (args: string[], allowFallback: boolean) => {
+			execFile("git", ["diff", "--numstat", ...args], { cwd }, (error, stdout) => {
+				if (error) {
+					if (allowFallback) {
+						run([], false);
+						return;
+					}
+					gitRefreshing = false;
+					if (gitStatsAvailable) {
+						gitStatsAvailable = false;
+						gitStats = null;
+						requestRender?.();
+					}
+					return;
+				}
+				let added = 0;
+				let deleted = 0;
+				for (const line of stdout.split("\n")) {
+					const parts = line.split("\t");
+					if (parts.length < 3) continue;
+					// 二进制文件的增删列是 "-"，跳过。
+					const a = Number(parts[0]);
+					const d = Number(parts[1]);
+					if (Number.isFinite(a)) added += a;
+					if (Number.isFinite(d)) deleted += d;
+				}
+				gitRefreshing = false;
+				const changed =
+					!gitStatsAvailable || !gitStats || gitStats.added !== added || gitStats.deleted !== deleted;
+				gitStatsAvailable = true;
+				gitStats = { added, deleted };
+				if (changed) requestRender?.();
+			});
+		};
+		run(["HEAD"], true);
+	}
+
+	pi.on("session_start", async (_event, c) => {
+		ctx = c;
+		if (!c.hasUI || typeof c.ui.setFooter !== "function") return;
+
+		refreshGitStats(true);
+		gitTimer = setInterval(() => {
+			refreshGitStats();
+		}, GIT_REFRESH_INTERVAL_MS);
+		gitTimer.unref?.();
+
+		c.ui.setFooter((tui, theme: ThemeLike, footerData: FooterData) => {
+			requestRender = () => tui.requestRender();
+			const unsubscribe = footerData.onBranchChange(() => {
+				refreshGitStats(true);
+				tui.requestRender();
+			});
+			return {
+				dispose: unsubscribe,
+				invalidate() {},
+				render: (width: number): string[] => renderFooter(width, theme, footerData),
+			};
+		});
+	});
+
+	pi.on("session_shutdown", async () => {
+		if (gitTimer) {
+			clearInterval(gitTimer);
+			gitTimer = null;
+		}
+		requestRender = null;
+		ctx = null;
+	});
+
+	pi.on("model_select", async (_event, c) => {
+		ctx = c;
+		requestRender?.();
+	});
+	pi.on("thinking_level_select", async (_event, c) => {
+		ctx = c;
+		requestRender?.();
+	});
+	pi.on("session_tree", async (_event, c) => {
+		ctx = c;
+		liveTps = null;
+		requestRender?.();
+	});
+
+	pi.on("turn_start", async (event, c) => {
+		ctx = c;
+		turnStartMs = typeof event.timestamp === "number" ? event.timestamp : Date.now();
+		turnOutputTokens = 0;
+		lastMessageEndMs = 0;
+	});
+
+	pi.on("message_update", async (event, c) => {
+		ctx = c;
+		if (event.message.role !== "assistant") return;
+		const output = event.message.usage?.output ?? 0;
+		if (output > 0 && turnStartMs) {
+			// 流式预览 = 已提交消息的 output 之和 + 当前消息的实时 output。
+			const elapsedSec = (Date.now() - turnStartMs) / 1000;
+			// 跳过第一秒，避免启动尖峰。
+			if (elapsedSec >= 1) {
+				liveTps = clampTps((turnOutputTokens + output) / elapsedSec);
+				requestRender?.();
+			}
+		}
+	});
+
+	pi.on("message_end", async (event, c) => {
+		ctx = c;
+		if (event.message.role !== "assistant") return;
+		const output = event.message.usage?.output ?? 0;
+		if (output > 0) turnOutputTokens += output;
+		lastMessageEndMs = Date.now();
+		requestRender?.();
+	});
+
+	pi.on("turn_end", async (_event, c) => {
+		ctx = c;
+		if (turnStartMs && turnOutputTokens > 0) {
+			const elapsedSec = (Math.max(lastMessageEndMs, Date.now()) - turnStartMs) / 1000;
+			if (elapsedSec > 0) liveTps = clampTps(turnOutputTokens / elapsedSec);
+		}
+		turnStartMs = 0;
+		requestRender?.();
+	});
+
+	// 工具执行（bash/edit/write 等）很可能改动了工作区，结束后刷新 diff 统计。
+	pi.on("tool_execution_end", async (_event, c) => {
+		ctx = c;
+		refreshGitStats();
+	});
+
+	function readContextUsage(): { tokens: number | null; window: number; percent: number | null } {
+		const usage = typeof ctx?.getContextUsage === "function" ? ctx.getContextUsage() : null;
+		const record = isRecord(usage) ? usage : null;
+		const window =
+			typeof record?.contextWindow === "number" && Number.isFinite(record.contextWindow) && record.contextWindow > 0
+				? record.contextWindow
+				: (ctx?.model?.contextWindow ?? 0);
+		const tokens =
+			record?.tokens === null || typeof record?.tokens === "number" ? (record.tokens as number | null) : null;
+		if (tokens === null || window <= 0) return { tokens: null, window, percent: null };
+		const percent =
+			typeof record?.percent === "number" && Number.isFinite(record.percent)
+				? record.percent
+				: (tokens / window) * 100;
+		return { tokens, window, percent };
+	}
+
+	function lastAssistantUsage(): UsageLike | null {
+		// 以 unknown 为起点做运行时检查，避免与 SessionEntry 的静态联合类型交叉后窄化异常。
+		const branch = ctx?.sessionManager?.getBranch?.() as unknown[] | undefined;
+		if (!Array.isArray(branch)) return null;
+		for (let i = branch.length - 1; i >= 0; i -= 1) {
+			const entry = branch[i];
+			if (!isRecord(entry) || entry.type !== "message" || !isRecord(entry.message)) continue;
+			const message = entry.message;
+			if (message.role !== "assistant" || !isRecord(message.usage)) continue;
+			const u = message.usage;
+			if (
+				typeof u.input === "number" &&
+				typeof u.output === "number" &&
+				typeof u.cacheRead === "number" &&
+				typeof u.cacheWrite === "number"
+			) {
+				return { input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite };
+			}
+		}
+		return null;
+	}
+
+	function renderFooter(width: number, theme: ThemeLike, footerData: FooterData): string[] {
+		try {
+			const dim = (text: string) => theme.fg("dim", text);
+			const SEP = dim(" · ");
+
+			// ---- 左侧：模型 · 思考强度 · 分支 · [+a -d]
+			const leftParts: string[] = [];
+			const modelId = ctx?.model?.id || "no-model";
+			leftParts.push(theme.fg("accent", modelId));
+			leftParts.push(dim(ctx?.thinkingLevel || "off"));
+			const branch = footerData.getGitBranch();
+			if (branch) leftParts.push(dim(branch));
+			if (gitStatsAvailable && gitStats) {
+				leftParts.push(dim(`[+${gitStats.added} -${gitStats.deleted}]`));
+			}
+
+			// ---- 右侧：tok/s · cache · context
+			const rightParts: string[] = [];
+			const tps = liveTps !== null && Number.isFinite(liveTps) && liveTps > 0 ? Math.round(liveTps) : 0;
+			rightParts.push(dim(`${tps} tok/s`));
+
+			const usage = lastAssistantUsage();
+			const promptTokens = usage ? usage.input + usage.cacheRead + usage.cacheWrite : 0;
+			const cachePercent = promptTokens > 0 && usage ? Math.round((usage.cacheRead / promptTokens) * 100) : 0;
+			rightParts.push(dim(`cache ${cachePercent}%`));
+
+			const { tokens, window, percent } = readContextUsage();
+			let contextColor = "dim";
+			if (percent !== null && percent > 90) contextColor = "error";
+			else if (percent !== null && percent > 70) contextColor = "warning";
+			const contextText =
+				tokens !== null && percent !== null
+					? `context ${Math.round(percent)}% (${formatTokens(tokens)}/${formatTokens(window)})`
+					: `context ? (${formatTokens(window)})`;
+			rightParts.push(theme.fg(contextColor, contextText));
+
+			const left = leftParts.join(SEP);
+			const right = rightParts.join(SEP);
+
+			const leftWidth = visibleWidth(left);
+			let line: string;
+			if (leftWidth > width) {
+				line = truncateToWidth(left, width, "...");
+			} else {
+				// 空间不够时先截断右侧，再保证左对齐。
+				const availableForRight = width - leftWidth - 2;
+				const rightText =
+					visibleWidth(right) > availableForRight
+						? truncateToWidth(right, Math.max(0, availableForRight), "")
+						: right;
+				const pad = " ".repeat(Math.max(0, width - leftWidth - visibleWidth(rightText)));
+				line = left + pad + rightText;
+			}
+
+			const lines = [line];
+			const statuses = footerData.getExtensionStatuses();
+			if (statuses && statuses.size > 0) {
+				const parts = Array.from(statuses.entries())
+					.sort(([a], [b]) => a.localeCompare(b))
+					.map(([, text]) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim())
+					.filter(Boolean);
+				if (parts.length > 0) lines.push(truncateToWidth(parts.join(" "), width, "..."));
+			}
+			return lines;
+		} catch (error) {
+			console.debug("[pi-statusline] Footer render failed:", error);
+			return ["pi-statusline: render error"];
+		}
+	}
+}

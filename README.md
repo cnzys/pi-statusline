@@ -1,0 +1,45 @@
+# pi-statusline
+
+替换 [Pi](https://github.com/badlogic/pi-mono) 内置 footer 的轻量状态栏扩展。
+
+```
+k3.1-pro · high · main · [+3 -2]              42 tok/s · cache 85% · context 11% (109k/1M)
+```
+
+## 显示内容
+
+左侧：
+
+- **模型 id**：当前激活模型的 id，切换模型时自动更新。
+- **思考强度**：当前 thinking level（off / minimal / low / medium / high / xhigh / max）。
+- **git 分支名**：当前分支，切换分支时自动更新；不在 git 仓库时隐藏。
+- **`[+3 -2]`**：工作区相对 `HEAD` 的增删行数（包含已暂存和未暂存的改动，来自 `git diff --numstat HEAD`）。仓库还没有任何提交时回退到未暂存的 diff；未跟踪的文件不计入。
+
+右侧：
+
+- **tok/s**：本轮所有 assistant 消息的 output tokens 之和除以本轮墙钟时间。流式期间显示进行中的平均值，本轮结束后冻结。
+- **cache**：prompt 缓存命中率，按最近一次 assistant 消息的 usage 计算：`cacheRead / (input + cacheRead + cacheWrite)`。不支持缓存的模型会恒为 0%。
+- **context**：当前 context 占用百分比和 token 数（如 `11% (109k/1M)`），超过 70% 变为警告色，超过 90% 变为错误色；还没有任何 assistant 消息时显示 `context ?`。
+
+其他扩展通过 `ctx.ui.setStatus()` 设置的状态文本会显示在第二行，不会丢失。
+
+## 安装
+
+```bash
+pi install git:github.com/<owner>/pi-statusline
+```
+
+或本地加载（不写入配置）：
+
+```bash
+pi -e ./path/to/pi-statusline
+```
+
+## 开发
+
+```bash
+npm install
+npx tsc --noEmit
+```
+
+`@earendil-works/*` 声明在 `peerDependencies` 中（运行时由 Pi 提供），同时作为 `devDependencies` 安装，仅用于本地类型检查；`pi install` 不会安装开发依赖。
