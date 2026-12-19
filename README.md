@@ -26,7 +26,7 @@ k3.1-pro · high · main · [+3 -2]              42 tok/s · cache 85% · contex
 ## 安装
 
 ```bash
-pi install git:github.com/<owner>/pi-statusline
+pi install git:github.com/cnzys/pi-statusline
 ```
 
 或本地加载（不写入配置）：
