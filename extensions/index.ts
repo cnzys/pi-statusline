@@ -3,16 +3,16 @@
  *
  * 替换 Pi 内置 footer 的轻量状态栏：
  *
- *   ~/project/app · k3.1-pro (high) · main · [+3 -2]    42 tok/s · cache 85% · context 11% (109k/1M)
+ *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · cache 85% · context 11% (109k/1M)
  *
- * 左侧：当前项目路径、模型 id（思考强度）、git 分支、工作区增删行数。
+ * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
  * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
  * 其他扩展通过 ctx.ui.setStatus() 设置的状态文本显示在第二行。
  */
 
 import { execFile } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 interface ThemeLike {
 	fg(color: string, text: string): string;
@@ -34,6 +34,31 @@ interface UsageLike {
 interface GitStats {
 	added: number;
 	deleted: number;
+}
+
+const MAX_PROJECT_PATH_WIDTH = 37;
+const PATH_OMISSION_PREFIX = "../";
+
+/** 长路径优先按目录边界保留末尾，开头用 ../ 表示省略。 */
+export function shortenProjectPath(path: string, maxWidth = MAX_PROJECT_PATH_WIDTH): string {
+	if (visibleWidth(path) <= maxWidth) return path;
+
+	const normalizedPath = path.replace(/\\/g, "/");
+	const segments = normalizedPath.split("/").filter(Boolean);
+	let tail = "";
+	// 不把 Windows 的盘符或相对路径的首段接在 ../ 后面。
+	for (let i = segments.length - 1; i > 0; i -= 1) {
+		const candidate = tail ? `${segments[i]}/${tail}` : segments[i];
+		if (visibleWidth(PATH_OMISSION_PREFIX + candidate) > maxWidth) break;
+		tail = candidate;
+	}
+	if (tail) return PATH_OMISSION_PREFIX + tail;
+
+	// 最后一级目录自身就超长时，退化为按终端显示列保留末尾。
+	const tailWidth = Math.max(0, maxWidth - visibleWidth(PATH_OMISSION_PREFIX));
+	const end = visibleWidth(normalizedPath);
+	const slicedTail = sliceByColumn(normalizedPath, Math.max(0, end - tailWidth), tailWidth, true);
+	return PATH_OMISSION_PREFIX + slicedTail;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -260,8 +285,12 @@ export default function (pi: ExtensionAPI): void {
 			const dim = (text: string) => theme.fg("dim", text);
 			const SEP = dim(" · ");
 
-			// ---- 左侧：模型 · 思考强度 · 分支 · [+a -d]
+			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d]
 			const leftParts: string[] = [];
+			const modelId = ctx?.model?.id || "no-model";
+			const thinkingLevel = ctx?.thinkingLevel || "off";
+			leftParts.push(theme.fg("accent", modelId) + dim(` (${thinkingLevel})`));
+
 			// 项目路径：home 目录缩写为 ~。Windows 下 cwd 与 HOME/USERPROFILE 的
 			// 路径分隔符可能不一致（正斜杠 vs 反斜杠），比较前先统一归一化。
 			const cwd = ctx?.cwd ?? process.cwd();
@@ -275,10 +304,7 @@ export default function (pi: ExtensionAPI): void {
 					projectPath = `~${cwd.slice(normalizedHome.length)}`;
 				}
 			}
-			leftParts.push(dim(projectPath));
-			const modelId = ctx?.model?.id || "no-model";
-			const thinkingLevel = ctx?.thinkingLevel || "off";
-			leftParts.push(theme.fg("accent", modelId) + dim(` (${thinkingLevel})`));
+			leftParts.push(dim(shortenProjectPath(projectPath)));
 			const branch = footerData.getGitBranch();
 			if (branch) leftParts.push(dim(branch));
 			if (gitStatsAvailable && gitStats) {
