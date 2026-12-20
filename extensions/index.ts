@@ -3,7 +3,7 @@
  *
  * 替换 Pi 内置 footer 的轻量状态栏：
  *
- *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · cache 85% · context 11% (109k/1M)
+ *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · cache 85% · 109k/1M (11%)
  *
  * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
  * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
@@ -249,8 +249,10 @@ export default function (pi: ExtensionAPI): void {
 				? record.contextWindow
 				: (ctx?.model?.contextWindow ?? 0);
 		const tokens =
-			record?.tokens === null || typeof record?.tokens === "number" ? (record.tokens as number | null) : null;
-		if (tokens === null || window <= 0) return { tokens: null, window, percent: null };
+			typeof record?.tokens === "number" && Number.isFinite(record.tokens) && record.tokens >= 0
+				? record.tokens
+				: null;
+		if (tokens === null || !Number.isFinite(window) || window <= 0) return { tokens, window, percent: null };
 		const percent =
 			typeof record?.percent === "number" && Number.isFinite(record.percent)
 				? record.percent
@@ -325,10 +327,10 @@ export default function (pi: ExtensionAPI): void {
 			let contextColor = "dim";
 			if (percent !== null && percent > 90) contextColor = "error";
 			else if (percent !== null && percent > 70) contextColor = "warning";
-			const contextText =
-				tokens !== null && percent !== null
-					? `context ${Math.round(percent)}% (${formatTokens(tokens)}/${formatTokens(window)})`
-					: `context ? (${formatTokens(window)})`;
+			const tokensText = tokens !== null ? formatTokens(tokens) : "?";
+			const windowText = Number.isFinite(window) && window > 0 ? formatTokens(window) : "?";
+			const percentText = percent !== null ? `${Math.round(percent)}%` : "?%";
+			const contextText = `${tokensText}/${windowText} (${percentText})`;
 			rightParts.push(theme.fg(contextColor, contextText));
 
 			const left = leftParts.join(SEP);

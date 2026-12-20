@@ -3,7 +3,7 @@
 替换 [Pi](https://github.com/badlogic/pi-mono) 内置 footer 的轻量状态栏扩展。
 
 ```
-k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · cache 85% · context 11% (109k/1M)
+k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · cache 85% · 109k/1M (11%)
 ```
 
 ## 显示内容
@@ -19,7 +19,7 @@ k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · cache 85% �
 
 - **tok/s**：本轮所有 assistant 消息的 output tokens 之和除以本轮墙钟时间。流式期间显示进行中的平均值，本轮结束后冻结。
 - **cache**：prompt 缓存命中率，按最近一次 assistant 消息的 usage 计算：`cacheRead / (input + cacheRead + cacheWrite)`。不支持缓存的模型会恒为 0%。
-- **context**：当前 context 占用百分比和 token 数（如 `11% (109k/1M)`），超过 70% 变为警告色，超过 90% 变为错误色；还没有任何 assistant 消息时显示 `context ?`。
+- **context**：当前 context 的 token 数和占用百分比（如 `109k/1M (11%)`），超过 70% 变为警告色，超过 90% 变为错误色。`tokens` 无效时分子显示 `?`，`contextWindow` 无效时分母显示 `?`；无法计算百分比时显示 `?%`，两者均无效时为 `?/? (?%)`。
 
 其他扩展通过 `ctx.ui.setStatus()` 设置的状态文本会显示在第二行，不会丢失。
 
