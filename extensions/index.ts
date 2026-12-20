@@ -6,7 +6,7 @@
  *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · 85% · 109k/1M (11%)
  *
  * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
- * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
+ * 右侧：模型输出速度（tok/s）、prompt 缓存命中率、context 占用。
  * 其他扩展通过 ctx.ui.setStatus() 设置的状态文本显示在第二行。
  */
 
@@ -80,11 +80,10 @@ export default function (pi: ExtensionAPI): void {
 	let ctx: ExtensionContext | null = null;
 	let requestRender: (() => void) | null = null;
 
-	// ---- tok/s：本轮所有 assistant 消息的 output tokens 之和除以本轮墙钟时间。
-	// 流式期间显示进行中的平均值，turn_end 冻结，直到下一轮开始。
-	let turnStartMs = 0;
-	let turnOutputTokens = 0;
-	let lastMessageEndMs = 0;
+	// ---- tok/s：单次模型响应的 output tokens 除以实际生成耗时。
+	// 从首个非空 text/thinking/toolcall delta 开始计时，在 message_end 冻结。
+	// 使用单调时钟，不包含首 token 等待和工具执行时间。
+	let outputStartMs: number | null = null;
 	let liveTps: number | null = null;
 
 	// ---- git diff 统计：render 是同步的，异步刷新缓存后主动 requestRender。
@@ -190,27 +189,37 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.on("session_tree", async (_event, c) => {
 		ctx = c;
+		outputStartMs = null;
 		liveTps = null;
 		requestRender?.();
 	});
 
-	pi.on("turn_start", async (event, c) => {
+	pi.on("message_start", async (event, c) => {
 		ctx = c;
-		turnStartMs = typeof event.timestamp === "number" ? event.timestamp : Date.now();
-		turnOutputTokens = 0;
-		lastMessageEndMs = 0;
+		if (event.message.role === "assistant") outputStartMs = null;
 	});
 
 	pi.on("message_update", async (event, c) => {
 		ctx = c;
 		if (event.message.role !== "assistant") return;
+		const streamEvent = event.assistantMessageEvent;
+		if (
+			streamEvent.type !== "text_delta" &&
+			streamEvent.type !== "thinking_delta" &&
+			streamEvent.type !== "toolcall_delta"
+		) {
+			return;
+		}
+		if (!streamEvent.delta) return;
+
+		const now = performance.now();
+		if (outputStartMs === null) outputStartMs = now;
 		const output = event.message.usage?.output ?? 0;
-		if (output > 0 && turnStartMs) {
-			// 流式预览 = 已提交消息的 output 之和 + 当前消息的实时 output。
-			const elapsedSec = (Date.now() - turnStartMs) / 1000;
-			// 跳过第一秒，避免启动尖峰。
+		if (Number.isFinite(output) && output > 0) {
+			const elapsedSec = (now - outputStartMs) / 1000;
+			// 流式预览跳过第一秒，避免启动尖峰。
 			if (elapsedSec >= 1) {
-				liveTps = clampTps((turnOutputTokens + output) / elapsedSec);
+				liveTps = clampTps(output / elapsedSec);
 				requestRender?.();
 			}
 		}
@@ -220,18 +229,13 @@ export default function (pi: ExtensionAPI): void {
 		ctx = c;
 		if (event.message.role !== "assistant") return;
 		const output = event.message.usage?.output ?? 0;
-		if (output > 0) turnOutputTokens += output;
-		lastMessageEndMs = Date.now();
-		requestRender?.();
-	});
-
-	pi.on("turn_end", async (_event, c) => {
-		ctx = c;
-		if (turnStartMs && turnOutputTokens > 0) {
-			const elapsedSec = (Math.max(lastMessageEndMs, Date.now()) - turnStartMs) / 1000;
-			if (elapsedSec > 0) liveTps = clampTps(turnOutputTokens / elapsedSec);
+		if (outputStartMs !== null) {
+			const elapsedSec = (performance.now() - outputStartMs) / 1000;
+			if (Number.isFinite(output) && output > 0 && elapsedSec > 0) {
+				liveTps = clampTps(output / elapsedSec);
+			}
 		}
-		turnStartMs = 0;
+		outputStartMs = null;
 		requestRender?.();
 	});
 
