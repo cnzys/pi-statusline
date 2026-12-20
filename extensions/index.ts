@@ -3,7 +3,7 @@
  *
  * 替换 Pi 内置 footer 的轻量状态栏：
  *
- *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · cache 85% · 109k/1M (11%)
+ *   k3.1-pro (high) · ~/project/app · main · [+3 -2]    42 tok/s · 85% · 109k/1M (11%)
  *
  * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
  * 右侧：本轮输出速度（tok/s）、prompt 缓存命中率、context 占用。
@@ -315,13 +315,15 @@ export default function (pi: ExtensionAPI): void {
 
 			// ---- 右侧：tok/s · cache · context
 			const rightParts: string[] = [];
-			const tps = liveTps !== null && Number.isFinite(liveTps) && liveTps > 0 ? Math.round(liveTps) : 0;
-			rightParts.push(dim(`${tps} tok/s`));
+			const tpsText =
+				liveTps !== null && Number.isFinite(liveTps) && liveTps > 0 ? `${Math.round(liveTps)} tok/s` : "-";
+			rightParts.push(dim(tpsText));
 
 			const usage = lastAssistantUsage();
 			const promptTokens = usage ? usage.input + usage.cacheRead + usage.cacheWrite : 0;
-			const cachePercent = promptTokens > 0 && usage ? Math.round((usage.cacheRead / promptTokens) * 100) : 0;
-			rightParts.push(dim(`cache ${cachePercent}%`));
+			const cacheText =
+				promptTokens > 0 && usage ? `${Math.round((usage.cacheRead / promptTokens) * 100)}%` : "-";
+			rightParts.push(dim(cacheText));
 
 			const { tokens, window, percent } = readContextUsage();
 			let contextColor = "dim";
