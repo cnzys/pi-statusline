@@ -65,8 +65,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
 
-/** 109000 -> "109k"，1000000 -> "1M"。 */
+/** 0 -> "0k"，109000 -> "109k"，1000000 -> "1M"。 */
 function formatTokens(n: number): string {
+	if (n === 0) return "0k";
 	if (n < 1000) return `${n}`;
 	if (n < 1_000_000) {
 		const v = n / 1000;
