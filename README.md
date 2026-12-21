@@ -21,7 +21,11 @@ k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · 85% · 109k
 - **缓存命中率**：只显示百分比（如 `85%`），按最近一次 assistant 消息的 usage 计算：`cacheRead / (input + cacheRead + cacheWrite)`。不支持缓存的模型会显示 `0%`，无法取得有效值时显示 `-`。
 - **context**：当前 context 的 token 数和占用百分比（如 `109k/1M (11%)`），超过 70% 变为警告色，超过 90% 变为错误色。`tokens` 无效时分子显示 `?`，`contextWindow` 无效时分母显示 `?`；无法计算百分比时显示 `?%`，两者均无效时为 `?/? (?%)`。
 
-其他扩展通过 `ctx.ui.setStatus()` 设置的状态文本会显示在第二行，不会丢失。
+其余扩展通过 `ctx.ui.setStatus()` 设置的状态文本仍会显示在第二行，不会丢失；pi-rewind 的 `rewind` 状态按“已兼容插件”章节显示在主状态行，不适用于此规则。
+
+## 已兼容插件
+
+- **pi-rewind**：通过 Pi 标准 `setStatus("rewind", text)` 获取检查点统计，将 `◆ 1 checkpoint` 这类内容显示在主状态行 Git 变更统计之后，以 ` · ` 分隔；保留原着色，并避免在第二行重复显示。未安装 pi-rewind 时不显示该项，也不影响现有布局。该兼容不直接读取检查点数据，也不增加 pi-rewind 依赖。
 
 ## 安装
 

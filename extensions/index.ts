@@ -7,10 +7,11 @@
  *
  * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
  * 右侧：模型输出速度（tok/s）、prompt 缓存命中率、context 占用。
- * 其他扩展通过 ctx.ui.setStatus() 设置的状态文本显示在第二行。
+ * rewind 检查点状态显示在左侧 Git 统计后，其他扩展状态显示在第二行。
  */
 
 import { execFile } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -59,6 +60,59 @@ export function shortenProjectPath(path: string, maxWidth = MAX_PROJECT_PATH_WID
 	const end = visibleWidth(normalizedPath);
 	const slicedTail = sliceByColumn(normalizedPath, Math.max(0, end - tailWidth), tailWidth, true);
 	return PATH_OMISSION_PREFIX + slicedTail;
+}
+
+function cleanStatusText(text: string): string {
+	return text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim();
+}
+
+/** 仅替换会破坏单行布局的控制字符，不折叠或修剪可打印文本。 */
+function singleLineStatusText(text: string): string {
+	return text.replace(/[\r\n\t]/g, " ");
+}
+
+/** 组合主状态行与扩展状态第二行；rewind 状态固定放在主行左侧末尾。 */
+export function renderStatusLines(
+	width: number,
+	theme: ThemeLike,
+	statuses: ReadonlyMap<string, string>,
+	leftParts: string[],
+	rightParts: string[],
+): string[] {
+	const dim = (text: string) => theme.fg("dim", text);
+	const SEP = dim(" · ");
+	const rewindText = statuses?.get("rewind");
+	const displayRewindText = typeof rewindText === "string" ? singleLineStatusText(rewindText) : "";
+	// 去除 ANSI 后的 trim 只用于判断是否存在可见内容，显示时仍使用原始文本。
+	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
+	const left = (hasRewindContent ? [...leftParts, displayRewindText] : leftParts).join(SEP);
+	const right = rightParts.join(SEP);
+
+	const leftWidth = visibleWidth(left);
+	let line: string;
+	if (leftWidth > width) {
+		line = truncateToWidth(left, width, "...");
+	} else {
+		// 空间不够时先截断右侧，再保证左对齐。
+		const availableForRight = width - leftWidth - 2;
+		const rightText =
+			visibleWidth(right) > availableForRight
+				? truncateToWidth(right, Math.max(0, availableForRight), "")
+				: right;
+		const pad = " ".repeat(Math.max(0, width - leftWidth - visibleWidth(rightText)));
+		line = left + pad + rightText;
+	}
+
+	const lines = [line];
+	if (statuses && statuses.size > 0) {
+		const parts = Array.from(statuses.entries())
+			.filter(([key]) => key !== "rewind")
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([, text]) => cleanStatusText(text))
+			.filter(Boolean);
+		if (parts.length > 0) lines.push(truncateToWidth(parts.join(" "), width, "..."));
+	}
+	return lines;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -290,9 +344,8 @@ export default function (pi: ExtensionAPI): void {
 	function renderFooter(width: number, theme: ThemeLike, footerData: FooterData): string[] {
 		try {
 			const dim = (text: string) => theme.fg("dim", text);
-			const SEP = dim(" · ");
 
-			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d]
+			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d] · rewind
 			const leftParts: string[] = [];
 			const modelId = ctx?.model?.id || "no-model";
 			const thinkingLevel = ctx?.thinkingLevel || "off";
@@ -340,34 +393,13 @@ export default function (pi: ExtensionAPI): void {
 			const contextText = `${tokensText}/${windowText} (${percentText})`;
 			rightParts.push(theme.fg(contextColor, contextText));
 
-			const left = leftParts.join(SEP);
-			const right = rightParts.join(SEP);
-
-			const leftWidth = visibleWidth(left);
-			let line: string;
-			if (leftWidth > width) {
-				line = truncateToWidth(left, width, "...");
-			} else {
-				// 空间不够时先截断右侧，再保证左对齐。
-				const availableForRight = width - leftWidth - 2;
-				const rightText =
-					visibleWidth(right) > availableForRight
-						? truncateToWidth(right, Math.max(0, availableForRight), "")
-						: right;
-				const pad = " ".repeat(Math.max(0, width - leftWidth - visibleWidth(rightText)));
-				line = left + pad + rightText;
-			}
-
-			const lines = [line];
-			const statuses = footerData.getExtensionStatuses();
-			if (statuses && statuses.size > 0) {
-				const parts = Array.from(statuses.entries())
-					.sort(([a], [b]) => a.localeCompare(b))
-					.map(([, text]) => text.replace(/[\r\n\t]/g, " ").replace(/ +/g, " ").trim())
-					.filter(Boolean);
-				if (parts.length > 0) lines.push(truncateToWidth(parts.join(" "), width, "..."));
-			}
-			return lines;
+			return renderStatusLines(
+				width,
+				theme,
+				footerData.getExtensionStatuses(),
+				leftParts,
+				rightParts,
+			);
 		} catch (error) {
 			console.debug("[pi-statusline] Footer render failed:", error);
 			return ["pi-statusline: render error"];

@@ -6,6 +6,10 @@
   "keywords": [
     "pi-package"
   ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/statusline.test.ts"
+  },
   "pi": {
     "extensions": [
       "./extensions/index.ts"
