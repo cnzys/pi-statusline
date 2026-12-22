@@ -9,27 +9,82 @@ const leftParts = ["model (high)", "~/project/app", "main", "[+3 -2]"];
 const rightParts = ["42 tok/s", "85%", "109k/1M (11%)"];
 const rewindOne = "\x1b[38;5;214m◆ 1 checkpoint\x1b[39m";
 const rewindMany = "\x1b[38;5;214m◆ 2 checkpoints\x1b[39m";
+const rewindOneCp = "\x1b[38;5;214m1 cp\x1b[39m";
+const rewindManyCp = "\x1b[38;5;214m2 cp\x1b[39m";
 
 function render(width: number, statuses: ReadonlyMap<string, string>): string[] {
 	return renderStatusLines(width, theme, statuses, leftParts, rightParts);
 }
 
-test("places rewind after git stats on the main line without duplicating it", () => {
-	for (const rewind of [rewindOne, rewindMany]) {
+test("places abbreviated rewind after git stats on the main line without duplicating it", () => {
+	for (const [rewind, abbreviated] of [
+		[rewindOne, rewindOneCp],
+		[rewindMany, rewindManyCp],
+	]) {
 		const lines = render(120, new Map([["rewind", rewind]]));
 		assert.equal(lines.length, 1);
-		assert.ok(lines[0].includes(`[+3 -2] · ${rewind}`));
-		assert.equal(lines[0].split(rewind).length - 1, 1);
+		assert.ok(lines[0].includes(`[+3 -2] · ${abbreviated}`));
+		assert.equal(lines[0].split(abbreviated).length - 1, 1);
+		assert.ok(!lines[0].includes("checkpoint"));
 		assert.equal(visibleWidth(lines[0]), 120);
 	}
 });
 
-test("preserves rewind printable whitespace and ANSI exactly", () => {
+test("abbreviates singular and plural checkpoint statuses without ANSI", () => {
+	for (const [rewind, abbreviated] of [
+		["◆ 1 checkpoint", "1 cp"],
+		["◆ 2 checkpoints", "2 cp"],
+	]) {
+		const lines = render(120, new Map([["rewind", rewind]]));
+		assert.equal(lines.length, 1);
+		assert.ok(lines[0].includes(`[+3 -2] · ${abbreviated}`));
+		assert.ok(!lines[0].includes("checkpoint"));
+	}
+});
+
+test("abbreviates checkpoint text while preserving its ANSI color codes", () => {
 	const rewind = "\x1b[38;5;214m  ◆  1  checkpoint  \x1b[39m";
+	const lines = render(120, new Map([["rewind", rewind]]));
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · ${rewindOneCp}`));
+	assert.equal(lines[0].split(rewindOneCp).length - 1, 1);
+});
+
+test("abbreviates checkpoint text inside OSC 8 hyperlinks", () => {
+	const open = "\x1b]8;;https://example.com\x1b\\";
+	const close = "\x1b]8;;\x1b\\";
+	const rewind = `${open}◆ 2 checkpoints${close}`;
+	const lines = render(120, new Map([["rewind", rewind]]));
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · ${open}2 cp${close}`));
+	assert.ok(!lines[0].includes("checkpoint"));
+});
+
+test("preserves rewind text when pi-tui cannot parse its terminal sequences", () => {
+	const rewind = "\x9b38;5;214m◆ 1 checkpoint\x9b39m";
+	assert.equal(stripVTControlCharacters(rewind), "◆ 1 checkpoint");
 	const lines = render(120, new Map([["rewind", rewind]]));
 	assert.equal(lines.length, 1);
 	assert.ok(lines[0].includes(`[+3 -2] · ${rewind}`));
 	assert.equal(lines[0].split(rewind).length - 1, 1);
+});
+
+test("leaves non-matching rewind text and its ANSI codes unchanged", () => {
+	for (const rewind of [
+		"◆ 1 checkpoint available",
+		"prefix ◆ 1 checkpoint",
+		"◆ 1 checkpoint suffix",
+		"◆ checkpoints: 2",
+		"◆ 2 checkpointing",
+		"◆ x checkpoints",
+		"◆ 1.5 checkpoints",
+		"\x1b[38;5;214m  ◆  2  checkpoints available  \x1b[39m",
+	]) {
+		const lines = render(120, new Map([["rewind", rewind]]));
+		assert.equal(lines.length, 1);
+		assert.ok(lines[0].includes(`[+3 -2] · ${rewind}`));
+		assert.equal(lines[0].split(rewind).length - 1, 1);
+	}
 });
 
 test("does not add a separator for ANSI-only or ANSI-wrapped whitespace", () => {
@@ -45,11 +100,12 @@ test("does not add a separator for ANSI-only or ANSI-wrapped whitespace", () => 
 	}
 });
 
-test("keeps rewind on one line without collapsing printable whitespace", () => {
+test("abbreviates checkpoint text after normalizing line breaks", () => {
 	const rewind = "\x1b[38;5;214m◆  1\x1b[39m\ncheckpoint";
 	const lines = render(120, new Map([["rewind", rewind]]));
 	assert.equal(lines.length, 1);
-	assert.ok(lines[0].includes("\x1b[38;5;214m◆  1\x1b[39m checkpoint"));
+	const abbreviated = "\x1b[38;5;214m1\x1b[39m cp";
+	assert.ok(lines[0].includes(`[+3 -2] · ${abbreviated}`));
 	assert.ok(!lines[0].includes("\n"));
 });
 
@@ -65,7 +121,7 @@ test("colors the rewind separator with theme dim output", () => {
 		leftParts,
 		rightParts,
 	);
-	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${rewindOne}`));
+	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${rewindOneCp}`));
 });
 
 test("does not add a separator when rewind is absent", () => {
@@ -92,7 +148,7 @@ test("keeps other extension statuses sorted and sanitized on the second line", (
 		]),
 	);
 	assert.equal(lines.length, 2);
-	assert.ok(lines[0].includes(rewindOne));
+	assert.ok(lines[0].includes(rewindOneCp));
 	assert.equal(lines[1], "alpha status zeta status");
 	assert.ok(!lines[1].includes("checkpoint"));
 });
@@ -107,7 +163,7 @@ test("truncates an overlong left side without leaking right-side content", () =>
 
 test("truncates the right side while preserving left/right spacing", () => {
 	const statuses = new Map([["rewind", rewindOne]]);
-	const left = [...leftParts, rewindOne].join(" · ");
+	const left = [...leftParts, rewindOneCp].join(" · ");
 	const width = visibleWidth(left) + 8;
 	const lines = render(width, statuses);
 	assert.equal(lines.length, 1);

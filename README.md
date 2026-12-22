@@ -3,7 +3,7 @@
 替换 [Pi](https://github.com/badlogic/pi-mono) 内置 footer 的轻量状态栏扩展。
 
 ```
-k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · 85% · 109k/1M (11%)
+k3.1-pro (high) · ~/project/app · main · [+3 -2] · 1 cp      42 tok/s · 85% · 109k/1M (11%)
 ```
 
 ## 显示内容
@@ -25,7 +25,7 @@ k3.1-pro (high) · ~/project/app · main · [+3 -2]      42 tok/s · 85% · 109k
 
 ## 已兼容插件
 
-- **pi-rewind**：通过 Pi 标准 `setStatus("rewind", text)` 获取检查点统计，将 `◆ 1 checkpoint` 这类内容显示在主状态行 Git 变更统计之后，以 ` · ` 分隔；保留原着色，并避免在第二行重复显示。未安装 pi-rewind 时不显示该项，也不影响现有布局。该兼容不直接读取检查点数据，也不增加 pi-rewind 依赖。
+- **pi-rewind**：通过 Pi 标准 `setStatus("rewind", text)` 获取检查点统计，将传入的 `◆ N checkpoint(s)` 转换为 `N cp`（移除 `◆ `，并把 `checkpoint` / `checkpoints` 缩写为 `cp`），如 `· 1 cp`，显示在主状态行 Git 变更统计之后，分隔符 ` · ` 由状态栏添加；保留原着色，并避免在第二行重复显示。未安装 pi-rewind 时不显示该项，也不影响现有布局。该兼容不直接读取检查点数据，也不增加 pi-rewind 依赖。
 
 ## 安装
 

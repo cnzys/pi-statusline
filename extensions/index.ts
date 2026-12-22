@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { sliceByColumn, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 interface ThemeLike {
 	fg(color: string, text: string): string;
@@ -71,6 +71,74 @@ function singleLineStatusText(text: string): string {
 	return text.replace(/[\r\n\t]/g, " ");
 }
 
+/** 与 pi-tui 当前支持的 CSI、OSC 和 APC 序列边界一致。 */
+function terminalSequenceLength(text: string, start: number): number {
+	if (text[start] !== "\x1b") return 0;
+	const next = text[start + 1];
+	if (next === "[") {
+		for (let i = start + 2; i < text.length; i += 1) {
+			if (text[i] === "m" || text[i] === "G" || text[i] === "K" || text[i] === "H" || text[i] === "J") {
+				return i + 1 - start;
+			}
+		}
+		return 0;
+	}
+	if (next === "]" || next === "_") {
+		for (let i = start + 2; i < text.length; i += 1) {
+			if (text[i] === "\x07") return i + 1 - start;
+			if (text[i] === "\x1b" && text[i + 1] === "\\") return i + 2 - start;
+		}
+	}
+	return 0;
+}
+
+/** 按可见文本与终端序列交替切分；解析结果与 pi-tui 不一致时拒绝缩写。 */
+function splitSupportedTerminalSequences(text: string): string[] | null {
+	const parts: string[] = [];
+	let plainStart = 0;
+	for (let i = 0; i < text.length; i += 1) {
+		if (text[i] !== "\x1b") continue;
+		const length = terminalSequenceLength(text, i);
+		if (length === 0) return null;
+		parts.push(text.slice(plainStart, i), text.slice(i, i + length));
+		i += length - 1;
+		plainStart = i + 1;
+	}
+	parts.push(text.slice(plainStart));
+
+	const visibleText = parts.filter((_, index) => index % 2 === 0).join("");
+	return visibleText === stripTerminalSequences(text) ? parts : null;
+}
+
+/** 将完整的 checkpoint 状态缩写为 cp，并保留可见文本之间的终端序列。 */
+function abbreviateRewindText(text: string): string {
+	const visibleText = stripTerminalSequences(text);
+	const match = /^\s*◆\s+(\d+)\s+checkpoints?\s*$/.exec(visibleText);
+	if (!match) return text;
+
+	const parts = splitSupportedTerminalSequences(text);
+	if (!parts) return text;
+
+	const numberStart = match[0].indexOf(match[1]);
+	const numberEnd = numberStart + match[1].length;
+	const checkpointStart = match[0].search(/checkpoints?/);
+	let visibleIndex = 0;
+	let result = "";
+	for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
+		const part = parts[partIndex];
+		if (partIndex % 2 === 1) {
+			result += part;
+			continue;
+		}
+		for (let i = 0; i < part.length; i += 1) {
+			if (visibleIndex >= numberStart && visibleIndex < numberEnd) result += part[i];
+			else if (visibleIndex === checkpointStart) result += " cp";
+			visibleIndex += 1;
+		}
+	}
+	return result;
+}
+
 /** 组合主状态行与扩展状态第二行；rewind 状态固定放在主行左侧末尾。 */
 export function renderStatusLines(
 	width: number,
@@ -82,7 +150,8 @@ export function renderStatusLines(
 	const dim = (text: string) => theme.fg("dim", text);
 	const SEP = dim(" · ");
 	const rewindText = statuses?.get("rewind");
-	const displayRewindText = typeof rewindText === "string" ? singleLineStatusText(rewindText) : "";
+	const displayRewindText =
+		typeof rewindText === "string" ? abbreviateRewindText(singleLineStatusText(rewindText)) : "";
 	// 去除 ANSI 后的 trim 只用于判断是否存在可见内容，显示时仍使用原始文本。
 	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
 	const left = (hasRewindContent ? [...leftParts, displayRewindText] : leftParts).join(SEP);
