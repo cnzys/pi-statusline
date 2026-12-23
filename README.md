@@ -17,7 +17,7 @@ k3.1-pro (high) · ~/project/app · main · [+3 -2] · 1 cp      42 tok/s · 85%
 
 右侧：
 
-- **tok/s**：单次模型响应的 output tokens 除以实际生成耗时。计时从首个非空的文本、推理或工具调用 delta 开始，到 `message_end` 结束，不包含首 token 等待和工具执行时间；使用单调时钟计算间隔。提供商在流式期间返回累计 usage 时显示进行中的平均值，否则在响应结束后显示最终值。无法测量时不生成新数值，从未取得有效值时显示 `-`。
+- **tok/s**：最近一次正常完成的 assistant 响应的平均输出速度，即 `message_end` 中精确的 `usage.output` 除以首末非空 delta 间隔秒数，四舍五入为整数，以 `N tok/s` 显示，上限 9999 tok/s。计时使用单调时钟 `performance.now()`，起点是首个非空内容 delta（`text_delta`、`thinking_delta`、`toolcall_delta`）到达时刻，终点是最后一个非空 delta 的到达时刻，不包含首 token 前的等待（TTFT/排队/prefill）、最后一个 delta 之后的 finish/usage chunk 等待、消息结束处理耗时和工具执行时间；分子为整次响应总 output tokens、分母为首末 delta 间隔，因此是客户端观测到的平均速度近似。响应生成过程中不更新数值（即使提供商返回非零流式累计 usage 也不更新），照常保留上一次有效值且不附加额外标记。只在 `message_end` 且 `stopReason` 为 `stop`、`toolUse` 或 `length` 时更新；`aborted`、`error` 等其他或非完成状态不覆盖已有值。首末非空 delta 间隔小于 0.5 秒（含只有一个非空 delta 导致间隔为 0）或 `usage.output` 不是有限正数（如缺失、`0`、`NaN`）时不生成新数值，保留上一次有效值；从未取得有效值时显示 `-`。
 - **缓存命中率**：只显示百分比（如 `85%`），按最近一次 assistant 消息的 usage 计算：`cacheRead / (input + cacheRead + cacheWrite)`。不支持缓存的模型会显示 `0%`，无法取得有效值时显示 `-`。
 - **context**：当前 context 的 token 数和占用百分比（如 `109k/1M (11%)`），超过 70% 变为警告色，超过 90% 变为错误色。`tokens` 无效时分子显示 `?`，`contextWindow` 无效时分母显示 `?`；无法计算百分比时显示 `?%`，两者均无效时为 `?/? (?%)`。
 

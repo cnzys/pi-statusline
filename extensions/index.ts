@@ -205,9 +205,11 @@ export default function (pi: ExtensionAPI): void {
 	let requestRender: (() => void) | null = null;
 
 	// ---- tok/s：单次模型响应的 output tokens 除以实际生成耗时。
-	// 从首个非空 text/thinking/toolcall delta 开始计时，在 message_end 冻结。
-	// 使用单调时钟，不包含首 token 等待和工具执行时间。
+	// 首个非空 delta 到最后一个非空 delta 计时，仅在正常完成的 message_end 用精确 output 结算；
+	// 流式期间与未测量时不改变旧值。
+	const MIN_DECODE_MS = 500;
 	let outputStartMs: number | null = null;
+	let lastDeltaAt: number | null = null;
 	let liveTps: number | null = null;
 
 	// ---- git diff 统计：render 是同步的，异步刷新缓存后主动 requestRender。
@@ -314,13 +316,17 @@ export default function (pi: ExtensionAPI): void {
 	pi.on("session_tree", async (_event, c) => {
 		ctx = c;
 		outputStartMs = null;
+		lastDeltaAt = null;
 		liveTps = null;
 		requestRender?.();
 	});
 
 	pi.on("message_start", async (event, c) => {
 		ctx = c;
-		if (event.message.role === "assistant") outputStartMs = null;
+		if (event.message.role === "assistant") {
+			outputStartMs = null;
+			lastDeltaAt = null;
+		}
 	});
 
 	pi.on("message_update", async (event, c) => {
@@ -338,28 +344,33 @@ export default function (pi: ExtensionAPI): void {
 
 		const now = performance.now();
 		if (outputStartMs === null) outputStartMs = now;
-		const output = event.message.usage?.output ?? 0;
-		if (Number.isFinite(output) && output > 0) {
-			const elapsedSec = (now - outputStartMs) / 1000;
-			// 流式预览跳过第一秒，避免启动尖峰。
-			if (elapsedSec >= 1) {
-				liveTps = clampTps(output / elapsedSec);
-				requestRender?.();
-			}
-		}
+		lastDeltaAt = now;
 	});
 
 	pi.on("message_end", async (event, c) => {
 		ctx = c;
 		if (event.message.role !== "assistant") return;
-		const output = event.message.usage?.output ?? 0;
-		if (outputStartMs !== null) {
-			const elapsedSec = (performance.now() - outputStartMs) / 1000;
-			if (Number.isFinite(output) && output > 0 && elapsedSec > 0) {
-				liveTps = clampTps(output / elapsedSec);
+		const firstDeltaMs = outputStartMs;
+		const lastMs = lastDeltaAt;
+		outputStartMs = null;
+		lastDeltaAt = null;
+
+		const output = event.message.usage?.output;
+		const stopReason = event.message.stopReason;
+		const isCompleted =
+			stopReason === "stop" || stopReason === "toolUse" || stopReason === "length";
+
+		if (isCompleted && firstDeltaMs !== null && lastMs !== null) {
+			const elapsedMs = lastMs - firstDeltaMs;
+			if (
+				typeof output === "number" &&
+				Number.isFinite(output) &&
+				output > 0 &&
+				elapsedMs >= MIN_DECODE_MS
+			) {
+				liveTps = clampTps((output * 1000) / elapsedMs);
 			}
 		}
-		outputStartMs = null;
 		requestRender?.();
 	});
 
