@@ -159,7 +159,12 @@ export function renderStatusLines(
 	const hasRunServicesContent = stripVTControlCharacters(displayRunServicesText).trim().length > 0;
 	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
 	const mainLeftParts = [...leftParts];
-	if (hasRunServicesContent) mainLeftParts.push(displayRunServicesText);
+	if (hasRunServicesContent) {
+		// 已着色的状态保留原色，纯文本才跟随 path/git 统计使用 dim。
+		const hasTerminalSequences =
+			stripVTControlCharacters(displayRunServicesText) !== displayRunServicesText;
+		mainLeftParts.push(hasTerminalSequences ? displayRunServicesText : dim(displayRunServicesText));
+	}
 	if (hasRewindContent) mainLeftParts.push(displayRewindText);
 	const left = mainLeftParts.join(SEP);
 	const right = rightParts.join(SEP);

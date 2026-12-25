@@ -155,6 +155,24 @@ test("displays zero run-services", () => {
 	assert.equal(lines[0].split("0 serv").length - 1, 1);
 });
 
+test("colors plain run-services text and its separator with dim", () => {
+	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+	const coloredTheme = {
+		fg: (color: string, text: string) => (color === "dim" ? dim(text) : text),
+	};
+	for (const text of ["0 serv", "3 serv"]) {
+		const lines = renderStatusLines(
+			120,
+			coloredTheme,
+			new Map([["run-services", text]]),
+			leftParts,
+			rightParts,
+		);
+		assert.equal(lines.length, 1);
+		assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${dim(text)}`));
+	}
+});
+
 test("does not add a separator for absent or blank run-services", () => {
 	const left = leftParts.join(" · ");
 	for (const statuses of [
@@ -188,6 +206,20 @@ test("preserves run-services ANSI color codes", () => {
 	assert.equal(lines.length, 1);
 	assert.ok(lines[0].includes(`[+3 -2] · ${runServices}`));
 	assert.equal(lines[0].split(runServices).length - 1, 1);
+
+	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+	const coloredTheme = {
+		fg: (color: string, text: string) => (color === "dim" ? dim(text) : text),
+	};
+	const coloredLines = renderStatusLines(
+		120,
+		coloredTheme,
+		new Map([["run-services", runServices]]),
+		leftParts,
+		rightParts,
+	);
+	assert.ok(coloredLines[0].includes(`[+3 -2]${dim(" · ")}${runServices}`));
+	assert.ok(!coloredLines[0].includes(dim(runServices)));
 });
 
 test("keeps other extension statuses sorted and sanitized on the second line", () => {
