@@ -12,6 +12,7 @@ const rewindOne = "\x1b[38;5;214m◆ 1 checkpoint\x1b[39m";
 const rewindMany = "\x1b[38;5;214m◆ 2 checkpoints\x1b[39m";
 const rewindOneCp = "\x1b[38;5;214m1 cp\x1b[39m";
 const rewindManyCp = "\x1b[38;5;214m2 cp\x1b[39m";
+const runServices = "\x1b[38;5;214m3 serv\x1b[39m";
 
 function render(width: number, statuses: ReadonlyMap<string, string>): string[] {
 	return renderStatusLines(width, theme, statuses, leftParts, rightParts);
@@ -139,25 +140,89 @@ test("ignores an empty rewind status", () => {
 	assert.ok(lines[0].startsWith(`${left}  `));
 });
 
+test("places run-services after git stats on the main line without duplicating it", () => {
+	const lines = render(120, new Map([["run-services", "3 serv"]]));
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · 3 serv`));
+	assert.equal(lines[0].split("3 serv").length - 1, 1);
+	assert.equal(visibleWidth(lines[0]), 120);
+});
+
+test("displays zero run-services", () => {
+	const lines = render(120, new Map([["run-services", "0 serv"]]));
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · 0 serv`));
+	assert.equal(lines[0].split("0 serv").length - 1, 1);
+});
+
+test("does not add a separator for absent or blank run-services", () => {
+	const left = leftParts.join(" · ");
+	for (const statuses of [
+		new Map<string, string>(),
+		new Map([["run-services", ""]]),
+		new Map([["run-services", " \t\n "]]),
+		new Map([["run-services", "\x1b[38;5;214m\x1b[39m"]]),
+		new Map([["run-services", "\x1b[38;5;214m  \t \x1b[39m"]]),
+	]) {
+		const lines = render(120, statuses);
+		assert.equal(lines.length, 1);
+		assert.ok(lines[0].startsWith(`${left}  `));
+		assert.ok(!lines[0].includes("serv"));
+	}
+});
+
+test("places run-services before rewind on the main line", () => {
+	const lines = render(
+		120,
+		new Map([
+			["rewind", rewindOne],
+			["run-services", "3 serv"],
+		]),
+	);
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · 3 serv · ${rewindOneCp}`));
+});
+
+test("preserves run-services ANSI color codes", () => {
+	const lines = render(120, new Map([["run-services", runServices]]));
+	assert.equal(lines.length, 1);
+	assert.ok(lines[0].includes(`[+3 -2] · ${runServices}`));
+	assert.equal(lines[0].split(runServices).length - 1, 1);
+});
+
 test("keeps other extension statuses sorted and sanitized on the second line", () => {
 	const lines = render(
 		120,
 		new Map([
 			["zeta", " zeta\t  status "],
 			["rewind", rewindOne],
+			["run-services", "3 serv"],
 			["alpha", "  alpha   \n  status  "],
 		]),
 	);
 	assert.equal(lines.length, 2);
-	assert.ok(lines[0].includes(rewindOneCp));
+	assert.ok(lines[0].includes(`3 serv · ${rewindOneCp}`));
 	assert.equal(lines[1], "alpha status zeta status");
 	assert.ok(!lines[1].includes("checkpoint"));
+	assert.ok(!lines[1].includes("serv"));
 });
 
 test("truncates an overlong left side without leaking right-side content", () => {
 	const lines = render(24, new Map([["rewind", rewindMany]]));
 	assert.equal(lines.length, 1);
 	assert.ok(visibleWidth(lines[0]) <= 24);
+	assert.ok(stripVTControlCharacters(lines[0]).endsWith("..."));
+	assert.ok(!lines[0].includes("tok/s"));
+});
+
+test("truncates run-services with the overlong left side without leaking right-side content", () => {
+	const left = leftParts.join(" · ");
+	const width = visibleWidth(left) + 8;
+	const lines = render(width, new Map([["run-services", "3 serv"]]));
+	assert.equal(lines.length, 1);
+	assert.ok(visibleWidth(lines[0]) <= width);
+	assert.ok(stripVTControlCharacters(lines[0]).startsWith(left));
+	assert.ok(stripVTControlCharacters(lines[0]).includes(" · 3 "));
 	assert.ok(stripVTControlCharacters(lines[0]).endsWith("..."));
 	assert.ok(!lines[0].includes("tok/s"));
 });

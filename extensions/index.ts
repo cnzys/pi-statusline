@@ -7,7 +7,7 @@
  *
  * 左侧：模型 id（思考强度）、当前项目路径、git 分支、工作区增删行数。
  * 右侧：模型输出速度（tok/s）、prompt 缓存命中率、context 占用。
- * rewind 检查点状态显示在左侧 Git 统计后，其他扩展状态显示在第二行。
+ * run-services 与 rewind 检查点状态显示在左侧 Git 统计后，其他扩展状态显示在第二行。
  */
 
 import { execFile } from "node:child_process";
@@ -139,7 +139,7 @@ function abbreviateRewindText(text: string): string {
 	return result;
 }
 
-/** 组合主状态行与扩展状态第二行；rewind 状态固定放在主行左侧末尾。 */
+/** 组合主状态行与扩展状态第二行；run-services、rewind 依次固定在主行左侧末尾。 */
 export function renderStatusLines(
 	width: number,
 	theme: ThemeLike,
@@ -149,12 +149,19 @@ export function renderStatusLines(
 ): string[] {
 	const dim = (text: string) => theme.fg("dim", text);
 	const SEP = dim(" · ");
+	const runServicesText = statuses?.get("run-services");
+	const displayRunServicesText =
+		typeof runServicesText === "string" ? singleLineStatusText(runServicesText) : "";
 	const rewindText = statuses?.get("rewind");
 	const displayRewindText =
 		typeof rewindText === "string" ? abbreviateRewindText(singleLineStatusText(rewindText)) : "";
 	// 去除 ANSI 后的 trim 只用于判断是否存在可见内容，显示时仍使用原始文本。
+	const hasRunServicesContent = stripVTControlCharacters(displayRunServicesText).trim().length > 0;
 	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
-	const left = (hasRewindContent ? [...leftParts, displayRewindText] : leftParts).join(SEP);
+	const mainLeftParts = [...leftParts];
+	if (hasRunServicesContent) mainLeftParts.push(displayRunServicesText);
+	if (hasRewindContent) mainLeftParts.push(displayRewindText);
+	const left = mainLeftParts.join(SEP);
 	const right = rightParts.join(SEP);
 
 	const leftWidth = visibleWidth(left);
@@ -175,7 +182,7 @@ export function renderStatusLines(
 	const lines = [line];
 	if (statuses && statuses.size > 0) {
 		const parts = Array.from(statuses.entries())
-			.filter(([key]) => key !== "rewind")
+			.filter(([key]) => key !== "run-services" && key !== "rewind")
 			.sort(([a], [b]) => a.localeCompare(b))
 			.map(([, text]) => cleanStatusText(text))
 			.filter(Boolean);
@@ -425,7 +432,7 @@ export default function (pi: ExtensionAPI): void {
 		try {
 			const dim = (text: string) => theme.fg("dim", text);
 
-			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d] · rewind
+			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d] · run-services · rewind
 			const leftParts: string[] = [];
 			const modelId = ctx?.model?.id || "no-model";
 			const thinkingLevel = ctx?.thinkingLevel || "off";
