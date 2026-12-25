@@ -139,7 +139,7 @@ function abbreviateRewindText(text: string): string {
 	return result;
 }
 
-/** 组合主状态行与扩展状态第二行；run-services、rewind 依次固定在主行左侧末尾。 */
+/** 组合主状态行与扩展状态第二行；rewind、run-services 依次固定在主行左侧末尾。 */
 export function renderStatusLines(
 	width: number,
 	theme: ThemeLike,
@@ -159,13 +159,13 @@ export function renderStatusLines(
 	const hasRunServicesContent = stripVTControlCharacters(displayRunServicesText).trim().length > 0;
 	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
 	const mainLeftParts = [...leftParts];
+	if (hasRewindContent) mainLeftParts.push(displayRewindText);
 	if (hasRunServicesContent) {
 		// 已着色的状态保留原色，纯文本才跟随 path/git 统计使用 dim。
 		const hasTerminalSequences =
 			stripVTControlCharacters(displayRunServicesText) !== displayRunServicesText;
 		mainLeftParts.push(hasTerminalSequences ? displayRunServicesText : dim(displayRunServicesText));
 	}
-	if (hasRewindContent) mainLeftParts.push(displayRewindText);
 	const left = mainLeftParts.join(SEP);
 	const right = rightParts.join(SEP);
 
@@ -437,7 +437,7 @@ export default function (pi: ExtensionAPI): void {
 		try {
 			const dim = (text: string) => theme.fg("dim", text);
 
-			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d] · run-services · rewind
+			// ---- 左侧：模型（思考强度）· 项目路径 · 分支 · [+a -d] · rewind · run-services
 			const leftParts: string[] = [];
 			const modelId = ctx?.model?.id || "no-model";
 			const thinkingLevel = ctx?.thinkingLevel || "off";

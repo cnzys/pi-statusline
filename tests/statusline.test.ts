@@ -189,7 +189,7 @@ test("does not add a separator for absent or blank run-services", () => {
 	}
 });
 
-test("places run-services before rewind on the main line", () => {
+test("places run-services after rewind on the main line", () => {
 	const lines = render(
 		120,
 		new Map([
@@ -198,7 +198,7 @@ test("places run-services before rewind on the main line", () => {
 		]),
 	);
 	assert.equal(lines.length, 1);
-	assert.ok(lines[0].includes(`[+3 -2] · 3 serv · ${rewindOneCp}`));
+	assert.ok(lines[0].includes(`[+3 -2] · ${rewindOneCp} · 3 serv`));
 });
 
 test("preserves run-services ANSI color codes", () => {
@@ -233,7 +233,7 @@ test("keeps other extension statuses sorted and sanitized on the second line", (
 		]),
 	);
 	assert.equal(lines.length, 2);
-	assert.ok(lines[0].includes(`3 serv · ${rewindOneCp}`));
+	assert.ok(lines[0].includes(`${rewindOneCp} · 3 serv`));
 	assert.equal(lines[1], "alpha status zeta status");
 	assert.ok(!lines[1].includes("checkpoint"));
 	assert.ok(!lines[1].includes("serv"));
