@@ -27,7 +27,7 @@ k3.1-pro (high) · ~/project/app · main · [+3 -2] · 1 cp · 3 serv      42 to
 
 ## 已兼容插件
 
-- **pi-rewind**：通过 Pi 标准 `setStatus("rewind", text)` 获取检查点统计，将传入的 `◆ N checkpoint(s)` 转换为 `N cp`（移除 `◆ `，并把 `checkpoint` / `checkpoints` 缩写为 `cp`），如 `· 1 cp`，显示在主状态行 Git 变更统计之后、`run-services` 之前，分隔符 ` · ` 由状态栏添加；保留原着色，并避免在第二行重复显示。未安装 pi-rewind 时不显示该项，也不影响现有布局。该兼容不直接读取检查点数据，也不增加 pi-rewind 依赖。
+- **pi-rewind**：通过 Pi 标准 `setStatus("rewind", text)` 获取检查点统计，将传入的 `◆ N checkpoint(s)` 转换为 `N cp`（移除 `◆ `，并把 `checkpoint` / `checkpoints` 缩写为 `cp`），如 `· 1 cp`，显示在主状态行 Git 变更统计之后、`run-services` 之前，分隔符 ` · ` 由状态栏添加；去除扩展自带的终端颜色后，统一使用当前主题的 `dim` 色，与路径、分支、Git 统计、普通 serv、分隔符一致，并避免在第二行重复显示。未安装 pi-rewind 时不显示该项，也不影响现有布局。该兼容不直接读取检查点数据，也不增加 pi-rewind 依赖。
 - **pi-sharp-agents**：`run_service` 通过 Pi 标准 `ctx.ui.setStatus("run-services", text)` 发布 `N serv` 状态。状态栏保留传入文本及其着色，在主状态行 Git 变更统计和 pi-rewind 检查点状态之后显示，如 `· 3 serv`，分隔符 ` · ` 由状态栏添加；`0 serv` 正常显示，且不会在第二行重复。该兼容不直接读取服务数据，也不增加 pi-sharp-agents 依赖。未安装 pi-statusline 时，原生 Pi TUI 仍通过标准 extension status 显示该状态。
 
 ## 安装

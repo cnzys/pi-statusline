@@ -155,11 +155,12 @@ export function renderStatusLines(
 	const rewindText = statuses?.get("rewind");
 	const displayRewindText =
 		typeof rewindText === "string" ? abbreviateRewindText(singleLineStatusText(rewindText)) : "";
-	// 去除 ANSI 后的 trim 只用于判断是否存在可见内容，显示时仍使用原始文本。
+	// trim 仅用于判断两种状态是否有可见内容：rewind 显示时去除终端序列并统一应用 dim；
+	// run-services 仍保留已着色文本的原色，仅对纯文本应用 dim。
 	const hasRunServicesContent = stripVTControlCharacters(displayRunServicesText).trim().length > 0;
 	const hasRewindContent = stripVTControlCharacters(displayRewindText).trim().length > 0;
 	const mainLeftParts = [...leftParts];
-	if (hasRewindContent) mainLeftParts.push(displayRewindText);
+	if (hasRewindContent) mainLeftParts.push(dim(stripTerminalSequences(displayRewindText)));
 	if (hasRunServicesContent) {
 		// 已着色的状态保留原色，纯文本才跟随 path/git 统计使用 dim。
 		const hasTerminalSequences =

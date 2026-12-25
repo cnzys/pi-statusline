@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import extension, { renderStatusLines } from "../extensions/index.ts";
 
 const theme = { fg: (_color: string, text: string) => text };
@@ -10,8 +10,8 @@ const leftParts = ["model (high)", "~/project/app", "main", "[+3 -2]"];
 const rightParts = ["42 tok/s", "85%", "109k/1M (11%)"];
 const rewindOne = "\x1b[38;5;214m◆ 1 checkpoint\x1b[39m";
 const rewindMany = "\x1b[38;5;214m◆ 2 checkpoints\x1b[39m";
-const rewindOneCp = "\x1b[38;5;214m1 cp\x1b[39m";
-const rewindManyCp = "\x1b[38;5;214m2 cp\x1b[39m";
+const rewindOneCp = "1 cp";
+const rewindManyCp = "2 cp";
 const runServices = "\x1b[38;5;214m3 serv\x1b[39m";
 
 function render(width: number, statuses: ReadonlyMap<string, string>): string[] {
@@ -44,22 +44,32 @@ test("abbreviates singular and plural checkpoint statuses without ANSI", () => {
 	}
 });
 
-test("abbreviates checkpoint text while preserving its ANSI color codes", () => {
+test("applies theme dim to abbreviated checkpoint text instead of preserving its ANSI color codes", () => {
+	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+	const coloredTheme = {
+		fg: (color: string, text: string) => (color === "dim" ? dim(text) : text),
+	};
 	const rewind = "\x1b[38;5;214m  ◆  1  checkpoint  \x1b[39m";
-	const lines = render(120, new Map([["rewind", rewind]]));
+	const lines = renderStatusLines(120, coloredTheme, new Map([["rewind", rewind]]), leftParts, rightParts);
 	assert.equal(lines.length, 1);
-	assert.ok(lines[0].includes(`[+3 -2] · ${rewindOneCp}`));
-	assert.equal(lines[0].split(rewindOneCp).length - 1, 1);
+	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${dim(rewindOneCp)}`));
+	assert.ok(!lines[0].includes("38;5;214m"));
 });
 
-test("abbreviates checkpoint text inside OSC 8 hyperlinks", () => {
+test("abbreviates checkpoint text inside OSC 8 hyperlinks and strips the hyperlink from rendering", () => {
 	const open = "\x1b]8;;https://example.com\x1b\\";
 	const close = "\x1b]8;;\x1b\\";
+	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
+	const coloredTheme = {
+		fg: (color: string, text: string) => (color === "dim" ? dim(text) : text),
+	};
 	const rewind = `${open}◆ 2 checkpoints${close}`;
-	const lines = render(120, new Map([["rewind", rewind]]));
+	const lines = renderStatusLines(120, coloredTheme, new Map([["rewind", rewind]]), leftParts, rightParts);
 	assert.equal(lines.length, 1);
-	assert.ok(lines[0].includes(`[+3 -2] · ${open}2 cp${close}`));
+	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${dim(rewindManyCp)}`));
 	assert.ok(!lines[0].includes("checkpoint"));
+	assert.ok(!lines[0].includes(open));
+	assert.ok(!lines[0].includes(close));
 });
 
 test("preserves rewind text when pi-tui cannot parse its terminal sequences", () => {
@@ -71,7 +81,7 @@ test("preserves rewind text when pi-tui cannot parse its terminal sequences", ()
 	assert.equal(lines[0].split(rewind).length - 1, 1);
 });
 
-test("leaves non-matching rewind text and its ANSI codes unchanged", () => {
+test("strips ANSI from non-matching rewind text when rendering", () => {
 	for (const rewind of [
 		"◆ 1 checkpoint available",
 		"prefix ◆ 1 checkpoint",
@@ -83,9 +93,10 @@ test("leaves non-matching rewind text and its ANSI codes unchanged", () => {
 		"\x1b[38;5;214m  ◆  2  checkpoints available  \x1b[39m",
 	]) {
 		const lines = render(120, new Map([["rewind", rewind]]));
+		const expected = stripTerminalSequences(rewind);
 		assert.equal(lines.length, 1);
-		assert.ok(lines[0].includes(`[+3 -2] · ${rewind}`));
-		assert.equal(lines[0].split(rewind).length - 1, 1);
+		assert.ok(lines[0].includes(`[+3 -2] · ${expected}`));
+		assert.equal(lines[0].split(expected).length - 1, 1);
 	}
 });
 
@@ -106,12 +117,12 @@ test("abbreviates checkpoint text after normalizing line breaks", () => {
 	const rewind = "\x1b[38;5;214m◆  1\x1b[39m\ncheckpoint";
 	const lines = render(120, new Map([["rewind", rewind]]));
 	assert.equal(lines.length, 1);
-	const abbreviated = "\x1b[38;5;214m1\x1b[39m cp";
+	const abbreviated = "1 cp";
 	assert.ok(lines[0].includes(`[+3 -2] · ${abbreviated}`));
 	assert.ok(!lines[0].includes("\n"));
 });
 
-test("colors the rewind separator with theme dim output", () => {
+test("colors abbreviated rewind and its separator with theme dim output", () => {
 	const dim = (text: string) => `\x1b[2m${text}\x1b[22m`;
 	const coloredTheme = {
 		fg: (color: string, text: string) => (color === "dim" ? dim(text) : text),
@@ -123,7 +134,8 @@ test("colors the rewind separator with theme dim output", () => {
 		leftParts,
 		rightParts,
 	);
-	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${rewindOneCp}`));
+	assert.ok(lines[0].includes(`[+3 -2]${dim(" · ")}${dim(rewindOneCp)}`));
+	assert.ok(!lines[0].includes("38;5;214m"));
 });
 
 test("does not add a separator when rewind is absent", () => {
