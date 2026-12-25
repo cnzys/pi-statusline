@@ -442,7 +442,7 @@ export default function (pi: ExtensionAPI): void {
 			const leftParts: string[] = [];
 			const modelId = ctx?.model?.id || "no-model";
 			const thinkingLevel = ctx?.thinkingLevel || "off";
-			leftParts.push(theme.fg("accent", modelId) + dim(` (${thinkingLevel})`));
+			leftParts.push(theme.fg("accent", `${modelId} (${thinkingLevel})`));
 
 			// 项目路径：home 目录缩写为 ~。Windows 下 cwd 与 HOME/USERPROFILE 的
 			// 路径分隔符可能不一致（正斜杠 vs 反斜杠），比较前先统一归一化。

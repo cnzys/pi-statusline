@@ -303,13 +303,33 @@ interface FooterInstance {
 	dispose?(): void;
 }
 
-async function createTpsHarness(t: TestContext, clock: { nowMs: number }) {
+interface HarnessOverrides {
+	theme?: { fg(color: string, text: string): string };
+	modelId?: string;
+	hasModel?: boolean;
+	thinkingLevel?: string;
+}
+
+async function createTpsHarness(
+	t: TestContext,
+	clock: { nowMs: number },
+	overrides: HarnessOverrides = {},
+) {
 	const handlers = new Map<string, EventHandler>();
 	let footerFactory:
 		| ((tui: unknown, theme: unknown, footerData: unknown) => FooterInstance)
 		| undefined;
 
-	const ctx = {
+	const ctx: {
+		cwd: string;
+		hasUI: boolean;
+		model?: { id: string; contextWindow: number };
+		thinkingLevel?: string;
+		sessionManager: { getBranch(): unknown[] };
+		ui: {
+			setFooter(factory: (tui: unknown, theme: unknown, footerData: unknown) => FooterInstance): void;
+		};
+	} = {
 		cwd: process.cwd(),
 		hasUI: true,
 		model: { id: "test-model", contextWindow: 100000 },
@@ -320,6 +340,16 @@ async function createTpsHarness(t: TestContext, clock: { nowMs: number }) {
 			},
 		},
 	};
+
+	// 覆盖项只修改 ctx 初始值，默认路径与原行为完全等价，兼容既有 tok/s 测试。
+	if (overrides.hasModel === false) {
+		delete ctx.model;
+	} else if (overrides.modelId !== undefined) {
+		ctx.model = { id: overrides.modelId, contextWindow: 100000 };
+	}
+	if (overrides.thinkingLevel !== undefined) {
+		ctx.thinkingLevel = overrides.thinkingLevel;
+	}
 
 	const piMock = {
 		on(event: string, handler: EventHandler) {
@@ -336,7 +366,7 @@ async function createTpsHarness(t: TestContext, clock: { nowMs: number }) {
 		onBranchChange: () => () => {},
 	};
 	const tuiMock = { requestRender() {} };
-	const footerInstance = footerFactory?.(tuiMock, theme, footerData);
+	const footerInstance = footerFactory?.(tuiMock, overrides.theme ?? theme, footerData);
 	assert.ok(footerInstance, "footer factory should be installed on session_start");
 	const footer: FooterInstance = footerInstance;
 
@@ -396,7 +426,7 @@ async function createTpsHarness(t: TestContext, clock: { nowMs: number }) {
 		await messageEnd(stopReason, { output });
 	}
 
-	return { clock, emit, tpsText, messageStart, messageUpdate, messageEnd, runStream };
+	return { clock, emit, tpsText, messageStart, messageUpdate, messageEnd, runStream, footer };
 }
 
 function mockClock(t: TestContext, initialMs = 0) {
@@ -404,6 +434,72 @@ function mockClock(t: TestContext, initialMs = 0) {
 	t.mock.method(performance, "now", () => clock.nowMs);
 	return clock;
 }
+
+// 用显式标记包裹每个颜色 token，便于断言模型段整段取色与“其余信息仍为 dim”。
+const markupTheme = { fg: (color: string, text: string) => `<${color}>${text}</${color}>` };
+
+test("模型段整段使用 accent：step-5 (high) 首行开头同色且无 dim", async (t) => {
+	const clock = mockClock(t);
+	const h = await createTpsHarness(t, clock, {
+		theme: markupTheme,
+		modelId: "step-5",
+		thinkingLevel: "high",
+	});
+	const lines = h.footer.render(240);
+	const line = lines[0];
+	assert.ok(line.startsWith("<accent>step-5 (high)</accent>"));
+	// 模型段（含后缀）不得由 dim 包裹，也不得残留单独的模型 id 取色。
+	assert.ok(!line.includes("<dim> (high)</dim>"));
+	assert.ok(!line.includes("<dim>step-5</dim>"));
+	// 紧随其后的分隔符与其余左侧信息仍为 dim。
+	assert.ok(line.includes("</accent><dim> · </dim>"));
+});
+
+test("模型段后缀覆盖各 thinking 级别并回退 off/缺失", async (t) => {
+	const clock = mockClock(t);
+	for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+		const h = await createTpsHarness(t, clock, {
+			theme: markupTheme,
+			modelId: "step-5",
+			thinkingLevel: level,
+		});
+		assert.ok(
+			h.footer.render(240)[0].startsWith(`<accent>step-5 (${level})</accent>`),
+			`level ${level}`,
+		);
+	}
+
+	// thinkingLevel 缺失时回退 off，且整段仍在 accent 内。
+	const noLevel = await createTpsHarness(t, clock, { theme: markupTheme, modelId: "step-5" });
+	assert.ok(noLevel.footer.render(240)[0].startsWith("<accent>step-5 (off)</accent>"));
+
+	// model 缺失时回退 no-model，同样整段 accent。
+	const noModel = await createTpsHarness(t, clock, {
+		theme: markupTheme,
+		hasModel: false,
+		thinkingLevel: "high",
+	});
+	assert.ok(noModel.footer.render(240)[0].startsWith("<accent>no-model (high)</accent>"));
+});
+
+test("模型段可见文本与宽度不因取色改动而回归", async (t) => {
+	const clock = mockClock(t);
+	const h = await createTpsHarness(t, clock, {
+		theme: markupTheme,
+		modelId: "step-5",
+		thinkingLevel: "high",
+	});
+	const raw = h.footer.render(240)[0];
+	// markupTheme 的颜色标记不是 ANSI 序列，需先剥离标记再核对可见文本。
+	const visible = stripVTControlCharacters(raw).replace(/<\/?[a-z]+>/g, "");
+	assert.ok(visible.startsWith("step-5 (high)"));
+	// 取色标记不改变可见宽度：模型段宽度为 13，与取色方式无关。
+	assert.equal(visibleWidth("step-5 (high)"), 13);
+	assert.ok(!visible.includes("  ("));
+	// 未改动路径下默认 theme 仍输出纯文本模型段，既有行为不受影响。
+	const plain = await createTpsHarness(t, clock, { modelId: "step-5", thinkingLevel: "high" });
+	assert.ok(stripVTControlCharacters(plain.footer.render(240)[0]).startsWith("step-5 (high)"));
+});
 
 test("tok/s: 首轮无值显示 - 且无流式 preview，结算使用最后非空 delta 时刻", async (t) => {
 	const clock = mockClock(t);
